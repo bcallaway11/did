@@ -140,39 +140,19 @@ run_DRDID <- function(cohort_data, covariates, dp2, g_val = NULL, t_val = NULL,
     custom_est_method <- inherits(dp2$est_method, "function")
 
     if (!custom_est_method) {
-      D_vec <- D
-
-      # Guard booleans: reuse the cached result when run_att_gt_estimation()
-      # established that this cell's (covariates, D) inputs are bit-identical to
-      # an earlier cell's (panel + nevertreated + non-varying weights; see
-      # compute.att_gt2). Warnings are still emitted per cell below, so cached
-      # failures keep the per-cell warning count and text unchanged.
-      guard <- if (!is.null(check_cache_key)) dp2$.check_cache[[check_cache_key]] else NULL
-      if (is.null(guard)) {
-        # overlap check for pscore based methods; regression-feasibility check
-        # for outcome-regression methods, run only if overlap passed (matching
-        # the early return on overlap failure below)
-        overlap_fail <- (dp2$est_method %in% c("dr", "ipw")) &&
-          overlap_check_fail(covariates, D_vec, intercept_only, if (is.null(dp2$weightsname)) NULL else i.weights)
-        rcond_fail <- !overlap_fail && (dp2$est_method %in% c("dr", "reg")) &&
-          rcond_check_fail(covariates, D_vec, intercept_only, if (is.null(dp2$weightsname)) NULL else i.weights)
-        guard <- list(overlap_fail = overlap_fail, rcond_fail = rcond_fail)
-        if (!is.null(check_cache_key)) dp2$.check_cache[[check_cache_key]] <- guard
-      }
-
+      guard <- check_cell_design(covariates, D, dp2$est_method, intercept_only,
+                                 if (!is.null(dp2$weightsname)) i.weights,
+                                 dp2$.check_cache, check_cache_key)
+      covariates <- guard$x
       if (guard$overlap_fail) {
         warning(paste0("overlap condition violated", gt_label))
         return(list(att = NA, if_i = if (do_inf) seq_len(n) else NULL,
                     if_x = if (do_inf) rep(NA_real_, n) else NULL))
       }
       if (guard$rcond_fail) {
-        covariates <- retry_scaled_design(covariates, D_vec, dp2$est_method, intercept_only,
-          if (!is.null(dp2$weightsname)) i.weights)
-        if (is.null(covariates)) {
-          warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
-          return(list(att = NA, if_i = if (do_inf) seq_len(n) else NULL,
-                      if_x = if (do_inf) rep(NA_real_, n) else NULL))
-        }
+        warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
+        return(list(att = NA, if_i = if (do_inf) seq_len(n) else NULL,
+                    if_x = if (do_inf) rep(NA_real_, n) else NULL))
       }
     }
 
@@ -298,8 +278,6 @@ run_DRDID <- function(cohort_data, covariates, dp2, g_val = NULL, t_val = NULL,
     custom_est_method <- inherits(dp2$est_method, "function")
 
     if (!custom_est_method) {
-      D_vec <- D
-
       if (dp2$est_method %in% c("dr", "reg") &&
           rc_outcome_has_too_few_obs(D, post, i.weights, ncol(covariates),
                                     include_treated = dp2$est_method == "dr")) {
@@ -308,27 +286,18 @@ run_DRDID <- function(cohort_data, covariates, dp2, g_val = NULL, t_val = NULL,
                     if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
       }
 
-      # checks for pscore based methods (no caching on the RC branch: the
-      # cohort index varies cell by cell here)
-      if (dp2$est_method %in% c("dr", "ipw")) {
-        if (overlap_check_fail(covariates, D_vec, intercept_only, if (is.null(dp2$weightsname)) NULL else i.weights)) {
-          warning(paste0("overlap condition violated", gt_label))
-          return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
-                      if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
-        }
+      guard <- check_cell_design(covariates, D, dp2$est_method, intercept_only,
+                                 if (!is.null(dp2$weightsname)) i.weights)
+      covariates <- guard$x
+      if (guard$overlap_fail) {
+        warning(paste0("overlap condition violated", gt_label))
+        return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
+                    if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
       }
-
-      # check if can run regression using control units
-      if (dp2$est_method %in% c("dr", "reg")) {
-        if (rcond_check_fail(covariates, D_vec, intercept_only, if (is.null(dp2$weightsname)) NULL else i.weights)) {
-          covariates <- retry_scaled_design(covariates, D_vec, dp2$est_method, intercept_only,
-            if (!is.null(dp2$weightsname)) i.weights)
-          if (is.null(covariates)) {
-            warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
-            return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
-                        if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
-          }
-        }
+      if (guard$rcond_fail) {
+        warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
+        return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
+                    if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
       }
     }
 
@@ -701,15 +670,14 @@ compute.att_gt2 <- function(dp2) {
     }
   }
 
-  # Cache for the per-cell overlap/rcond guard booleans. For panel data with
+  # Cache for per-cell overlap/rank checks and any column divisors. For panel data with
   # control_group = "nevertreated" and non-varying weights, the guards'
   # (covariates, D) inputs are bit-identical across all cells of a group that
-  # share a covariate (and weight) period, so each boolean is computed once per
+  # share a covariate (and weight) period, so the checks run once per
   # (g, covariate-period, weight-period) key (see run_DRDID). Not used for
   # notyettreated (the control cohort varies with t) or fix_weights = "varying"
-  # (RC estimator path). Only the booleans are stored; failure warnings are
-  # still emitted per cell. options(did.disable_check_cache = TRUE) forces the
-  # per-cell checks (escape hatch / used to verify bit-identical equivalence).
+  # (RC estimator path). Failure warnings are still emitted per cell.
+  # options(did.disable_check_cache = TRUE) forces per-cell checks.
   if (dp2$panel && dp2$control_group[1] == "nevertreated" &&
       (is.null(dp2$fix_weights) || dp2$fix_weights != "varying") &&
       !isTRUE(getOption("did.disable_check_cache"))) {

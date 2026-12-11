@@ -54,30 +54,58 @@ trimmer <- function(g, tname, idname, gname, xformla, data, control_group="notye
   }
 }
 
+# Check overlap once, in the coordinates passed to the 2x2 estimator. The
+# cache stores column divisors only for recoverable cells, not the design matrix.
+check_cell_design <- function(x, D, est_method, intercept_only, i.weights = NULL,
+                              cache = NULL, key = NULL) {
+  guard <- if (!is.null(key)) cache[[key]]
+  if (is.null(guard)) {
+    rank_fail <- est_method %in% c("dr", "reg") &&
+      rcond_check_fail(x, D, intercept_only, i.weights)
+    divisors <- NULL
+    if (rank_fail && !intercept_only) {
+      retry <- retry_scaled_design(x, D, est_method, i.weights)
+      if (!is.null(retry)) {
+        x <- retry$x
+        divisors <- retry$divisors
+        rank_fail <- FALSE
+      }
+    }
+    overlap_fail <- est_method %in% c("dr", "ipw") &&
+      overlap_check_fail(x, D, intercept_only, i.weights)
+    guard <- list(rcond_fail = rank_fail, overlap_fail = overlap_fail, divisors = divisors)
+    if (!is.null(key)) cache[[key]] <- guard
+  } else if (!is.null(guard$divisors)) {
+    x <- apply_cell_divisors(x, guard$divisors, i.weights)
+  }
+  guard$x <- x
+  guard
+}
+
 # Called only after the original control Gram matrix fails the rank check.
-# Retry in different column units, using the same design for both guards and
-# the 2x2 estimator. A positive column divisor preserves the linear predictor.
-retry_scaled_design <- function(x, D, est_method, intercept_only, i.weights = NULL) {
-  if (intercept_only) return(NULL)
+retry_scaled_design <- function(x, D, est_method, i.weights) {
   weight_factor <- 1
   if (!is.null(i.weights)) {
     # A low-weight outlier need not dominate the weighted Gram matrix.
     weight_factor <- sqrt(i.weights / mean(i.weights))
     if (!any(weight_factor > 0, na.rm = TRUE)) return(NULL)
-    x[weight_factor == 0, ] <- 0
   }
   # Regression-only fits its slopes on controls and predicts for treated units.
   if (est_method == "reg") weight_factor <- weight_factor * (D == 0)
   largest <- max(weight_factor)
   if (!is.finite(largest) || largest == 0) return(NULL)
   weight_factor <- weight_factor / largest
-  for (j in seq_len(ncol(x))) {
-    divisor <- max(abs(x[, j]) * weight_factor)
-    if (is.finite(divisor) && divisor > 0 && divisor != 1) x[, j] <- x[, j] / divisor
-  }
-  if (rcond_check_fail(x, D, FALSE, i.weights)) return(NULL)
-  if (est_method == "dr" && overlap_check_fail(x, D, FALSE, i.weights)) return(NULL)
-  x
+  divisors <- vapply(seq_len(ncol(x)), function(j) max(abs(x[, j]) * weight_factor),
+                     numeric(1))
+  divisors[!is.finite(divisors) | divisors == 0] <- 1
+  x <- apply_cell_divisors(x, divisors, i.weights)
+  if (rcond_check_fail(x, D, FALSE, i.weights, verify_rank = TRUE)) return(NULL)
+  list(x = x, divisors = divisors)
+}
+
+apply_cell_divisors <- function(x, divisors, i.weights) {
+  if (!is.null(i.weights)) x[i.weights / mean(i.weights) == 0, ] <- 0
+  sweep(x, 2L, divisors, "/", check.margin = FALSE)
 }
 
 #' @title overlap_logit_fit
@@ -144,14 +172,16 @@ overlap_check_fail <- function(x, y, intercept_only = FALSE, i.weights = NULL) {
 #' @param y treatment indicator (controls are `y == 0`)
 #' @param intercept_only whether `x` is a single column of ones
 #' @param i.weights sampling weights passed to the 2x2 estimator
+#' @param verify_rank confirm a borderline recovery on the control design directly
 #' @return TRUE if the control-unit design is singular or ill-conditioned
 #' @noRd
-rcond_check_fail <- function(x, y, intercept_only = FALSE, i.weights = NULL) {
+rcond_check_fail <- function(x, y, intercept_only = FALSE, i.weights = NULL,
+                             verify_rank = FALSE) {
   if (is.null(i.weights)) {
     # With no user weights, retain the original unweighted rank guard.
     if (intercept_only) return(!any(y == 0))
     control_covs <- x[y == 0, , drop = FALSE]
-    return(rcond(crossprod(control_covs)) < .Machine$double.eps)
+    return(control_gram_fails(crossprod(control_covs), control_covs, verify_rank))
   }
   n <- length(y)
   controls <- y == 0
@@ -165,7 +195,8 @@ rcond_check_fail <- function(x, y, intercept_only = FALSE, i.weights = NULL) {
   if (constant_weights) {
     if (intercept_only) return(FALSE)
     control_covs <- x[controls, , drop = FALSE]
-    return(rcond(crossprod(control_covs * 1, control_covs) / n) < .Machine$double.eps)
+    return(control_gram_fails(crossprod(control_covs * 1, control_covs) / n,
+                              control_covs, verify_rank))
   }
   i.weights <- i.weights / mean(i.weights)
   controls <- controls & i.weights > 0
@@ -173,8 +204,22 @@ rcond_check_fail <- function(x, y, intercept_only = FALSE, i.weights = NULL) {
   if (!any(controls)) return(TRUE)
   if (intercept_only) return(FALSE)
   control_covs <- x[controls, , drop = FALSE]
-  rcond(crossprod(control_covs * i.weights[controls], control_covs) / n) <
-    .Machine$double.eps
+  control_gram_fails(crossprod(control_covs * i.weights[controls], control_covs) / n,
+                     control_covs, verify_rank, i.weights[controls])
+}
+
+control_gram_fails <- function(gram, x, verify_rank, weights = NULL) {
+  # Finite covariates can overflow in the initial crossproduct.
+  if (any(!is.finite(gram))) return(TRUE)
+  condition <- rcond(gram)
+  if (condition < .Machine$double.eps) return(TRUE)
+  # Rounding in the crossproduct can mask an exact dependency. Confirm rank
+  # on the weighted design before accepting a borderline rescaled Gram matrix.
+  if (verify_rank && condition <= length(x) * .Machine$double.eps) {
+    if (!is.null(weights)) x <- x * sqrt(weights)
+    return(qr(x, tol = max(dim(x)) * .Machine$double.eps)$rank < ncol(x))
+  }
+  FALSE
 }
 
 # A repeated-cross-section outcome regression needs at least as many

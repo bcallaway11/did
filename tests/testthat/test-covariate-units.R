@@ -17,6 +17,12 @@ fit_unit_scaling <- function(d, panel, mode, xformla = ~x) {
 }
 
 test_that("changing covariate units preserves DR estimates and influence functions", {
+  n_fits <- 0L
+  real_fit <- did:::overlap_logit_fit
+  local_mocked_bindings(overlap_logit_fit = function(x, y) {
+    n_fits <<- n_fits + 1L
+    real_fit(x, y)
+  }, .package = "did")
   for (panel in c(TRUE, FALSE)) {
     original <- unit_scaling_data(panel)
     recoded <- original
@@ -24,8 +30,13 @@ test_that("changing covariate units preserves DR estimates and influence functio
     # This unused observation must not determine the covariate scale.
     recoded$x[recoded$w == 0] <- 1e100
     for (mode in c(TRUE, FALSE)) {
+      n_fits <- 0L
       reference <- fit_unit_scaling(original, panel, mode)
+      ordinary_fits <- n_fits
+      n_fits <- 0L
       fit <- fit_unit_scaling(recoded, panel, mode)
+      expect_gt(ordinary_fits, 0L)
+      expect_identical(n_fits, ordinary_fits)
       expect_true(all(is.finite(reference$att)) && all(reference$se > 0))
       expect_equal(fit$att, reference$att, tolerance = 1e-10)
       expect_equal(fit$se, reference$se, tolerance = 1e-10)
@@ -72,4 +83,46 @@ test_that("extreme treated covariates preserve a full-rank control regression", 
       expect_equal(fit$se, sqrt(50) / 100)
     }
   }
+})
+
+test_that("recovery checks overlap once on the fitted design on both sides of 0.999", {
+  calls <- list()
+  real_fit <- did:::overlap_logit_fit
+  local_mocked_bindings(overlap_logit_fit = function(x, y) {
+    calls[[length(calls) + 1L]] <<- x
+    real_fit(x, y)
+  }, .package = "did")
+
+  for (treated in c(998L, 999L, 1000L)) {
+    D <- c(rep(0:1, 40), rep(1, treated), 0)
+    # The second cell has treated share just below, at, or just above 0.999.
+    X <- cbind(1, c(rep(0, 80), rep(1, treated + 1L)))
+    raw <- X
+    raw[, 2] <- raw[, 2] * 1e160  # finite input, overflowing raw Gram matrix
+    reference <- max(real_fit(X, D)$fitted.values) >= 0.999
+    cache <- new.env(parent = emptyenv())
+    calls <- list()
+    first <- did:::check_cell_design(raw, D, "dr", FALSE, cache = cache, key = "cell")
+    reused <- did:::check_cell_design(raw, D, "dr", FALSE, cache = cache, key = "cell")
+    expect_identical(calls, list(X))
+    expect_identical(first$x, X)
+    expect_identical(first$overlap_fail, reference)
+    expect_false(first$rcond_fail)
+    expect_identical(reused, first)
+  }
+})
+
+test_that("rescaling rejects a control-only alias masked by Gram matrix rounding", {
+  set.seed(6)
+  n <- 1500L
+  D <- rep(0:1, each = n / 2)
+  # The first two covariates are dyadic, so their sum is represented exactly.
+  x <- round(runif(n, -1, 1) * 2^25) / 2^25
+  y <- round(runif(n, -1, 1) * 2^25) / 2^25
+  z <- x + y
+  z[D == 1] <- runif(n / 2, -1, 1)
+  X <- cbind(1, x, y, 2^30 * z)
+  guard <- did:::check_cell_design(X, D, "dr", FALSE, i.weights = rep(1, n))
+  expect_false(guard$overlap_fail)
+  expect_true(guard$rcond_fail)
 })

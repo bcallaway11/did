@@ -77,20 +77,20 @@ compute.att_gt <- function(dp) {
   # so the preliminary logit fit and Gram matrix can be skipped.
   intercept_only <- (xformla == ~1)
 
-  # Cache for the per-cell overlap/rcond guard booleans. For panel data with
+  # Cache for per-cell overlap/rank checks and any column divisors. For panel data with
   # control_group = "nevertreated" and non-varying weights, the guards'
   # (covariates, G) inputs are bit-identical across all cells of a group that
-  # share a covariate (and weight) period, so each boolean is computed once per
+  # share a covariate (and weight) period, so the checks run once per
   # (g, covariate-period, weight-period) key. Not used for notyettreated (the
   # control cohort varies with t) or fix_weights = "varying" (RC estimator
-  # path). Only the booleans are stored; failure warnings are still emitted per
-  # cell. options(did.disable_check_cache = TRUE) forces the per-cell checks
+  # path). Failure warnings are still emitted per cell.
+  # options(did.disable_check_cache = TRUE) forces the per-cell checks
   # (escape hatch / used to verify bit-identical equivalence). Mirrors the fast
   # path (compute.att_gt2).
   use_check_cache <- panel && nevertreated &&
     (is.null(fix_weights) || fix_weights != "varying") &&
     !isTRUE(getOption("did.disable_check_cache"))
-  if (use_check_cache) check_cache <- new.env(parent = emptyenv())
+  check_cache <- if (use_check_cache) new.env(parent = emptyenv())
 
   # Whether to compute influence functions (default TRUE; FALSE = point estimates
   # only). When FALSE we skip requesting influence functions from the 2x2 estimators,
@@ -550,21 +550,16 @@ compute.att_gt <- function(dp) {
                 stop("singular")
               }
 
-              if (est_method %in% c("dr", "ipw")) {
-                if (overlap_check_fail(covariates_rc, G_rc, intercept_only, if (is.null(weightsname)) NULL else w_rc)) {
-                  warning(paste0("overlap condition violated for group ", glist[g], " in time period ", tlist[t + tfac]))
-                  stop("overlap")
-                }
+              guard <- check_cell_design(covariates_rc, G_rc, est_method, intercept_only,
+                                         if (!is.null(weightsname)) w_rc)
+              covariates_rc <- guard$x
+              if (guard$overlap_fail) {
+                warning(paste0("overlap condition violated for group ", glist[g], " in time period ", tlist[t + tfac]))
+                stop("overlap")
               }
-              if (est_method %in% c("dr", "reg")) {
-                if (rcond_check_fail(covariates_rc, G_rc, intercept_only, if (is.null(weightsname)) NULL else w_rc)) {
-                  covariates_rc <- retry_scaled_design(covariates_rc, G_rc, est_method, intercept_only,
-                    if (!is.null(weightsname)) w_rc)
-                  if (is.null(covariates_rc)) {
-                    warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                    stop("singular")
-                  }
-                }
+              if (guard$rcond_fail) {
+                warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+                stop("singular")
               }
             }
 
@@ -588,42 +583,30 @@ compute.att_gt <- function(dp) {
                 i.weights = w_rc, boot = FALSE, inffunc = do_inf)
             }
           } else {
-            # Panel path: run overlap/rank checks on panel data. Guard booleans
+            # Panel path: run overlap/rank checks on panel data. Guard results
             # are reused from the cache when this cell's (covariates, G) inputs
             # are bit-identical to an earlier cell's (nevertreated + non-varying
             # weights; see the cache setup above); warnings are still emitted
             # per cell, so cached failures keep counts and texts unchanged.
             if (!is.function(est_method)) {
-              guard <- NULL
+              check_key <- NULL
               if (use_check_cache) {
                 w_idx_key <- if (is.null(fix_weights)) earlier_idx
                              else if (fix_weights == "base_period") pret_g
                              else 1L
                 check_key <- paste(g, earlier_idx, w_idx_key, sep = "_")
-                guard <- check_cache[[check_key]]
               }
-              if (is.null(guard)) {
-                # overlap check for pscore based methods; regression-feasibility
-                # check for outcome-regression methods, run only if overlap
-                # passed (matching the stop("overlap") short-circuit below)
-                overlap_fail <- (est_method %in% c("dr", "ipw")) &&
-                  overlap_check_fail(covariates, G, intercept_only, if (is.null(weightsname)) NULL else w)
-                rcond_fail <- !overlap_fail && (est_method %in% c("dr", "reg")) &&
-                  rcond_check_fail(covariates, G, intercept_only, if (is.null(weightsname)) NULL else w)
-                guard <- list(overlap_fail = overlap_fail, rcond_fail = rcond_fail)
-                if (use_check_cache) check_cache[[check_key]] <- guard
-              }
+              guard <- check_cell_design(covariates, G, est_method, intercept_only,
+                                         if (!is.null(weightsname)) w,
+                                         check_cache, check_key)
+              covariates <- guard$x
               if (guard$overlap_fail) {
                 warning(paste0("overlap condition violated for group ", glist[g], " in time period ", tlist[t + tfac]))
                 stop("overlap")
               }
               if (guard$rcond_fail) {
-                covariates <- retry_scaled_design(covariates, G, est_method, intercept_only,
-                  if (!is.null(weightsname)) w)
-                if (is.null(covariates)) {
-                  warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                  stop("singular")
-                }
+                warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+                stop("singular")
               }
             }
 
@@ -890,25 +873,16 @@ compute.att_gt <- function(dp) {
               stop("singular")
             }
 
-            # checks for pscore based methods (no caching on the RC branch: the
-            # cohort index varies cell by cell here)
-            if (est_method %in% c("dr", "ipw")) {
-              if (overlap_check_fail(covariates, G, intercept_only, if (is.null(weightsname)) NULL else w)) {
-                warning(paste0("overlap condition violated for group ", glist[g], " in time period ", tlist[t + tfac]))
-                stop("overlap")
-              }
+            guard <- check_cell_design(covariates, G, est_method, intercept_only,
+                                       if (!is.null(weightsname)) w)
+            covariates <- guard$x
+            if (guard$overlap_fail) {
+              warning(paste0("overlap condition violated for group ", glist[g], " in time period ", tlist[t + tfac]))
+              stop("overlap")
             }
-
-            # check if can run regression using control units
-            if (est_method %in% c("dr", "reg")) {
-              if (rcond_check_fail(covariates, G, intercept_only, if (is.null(weightsname)) NULL else w)) {
-                covariates <- retry_scaled_design(covariates, G, est_method, intercept_only,
-                  if (!is.null(weightsname)) w)
-                if (is.null(covariates)) {
-                  warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                  stop("singular")
-                }
-              }
+            if (guard$rcond_fail) {
+              warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+              stop("singular")
             }
           }
 
