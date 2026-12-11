@@ -166,9 +166,13 @@ run_DRDID <- function(cohort_data, covariates, dp2, g_val = NULL, t_val = NULL,
                     if_x = if (do_inf) rep(NA_real_, n) else NULL))
       }
       if (guard$rcond_fail) {
-        warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
-        return(list(att = NA, if_i = if (do_inf) seq_len(n) else NULL,
-                    if_x = if (do_inf) rep(NA_real_, n) else NULL))
+        covariates <- retry_scaled_design(covariates, D_vec, dp2$est_method, intercept_only,
+          if (!is.null(dp2$weightsname)) i.weights)
+        if (is.null(covariates)) {
+          warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
+          return(list(att = NA, if_i = if (do_inf) seq_len(n) else NULL,
+                      if_x = if (do_inf) rep(NA_real_, n) else NULL))
+        }
       }
     }
 
@@ -317,9 +321,13 @@ run_DRDID <- function(cohort_data, covariates, dp2, g_val = NULL, t_val = NULL,
       # check if can run regression using control units
       if (dp2$est_method %in% c("dr", "reg")) {
         if (rcond_check_fail(covariates, D_vec, intercept_only, if (is.null(dp2$weightsname)) NULL else i.weights)) {
-          warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
-          return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
-                      if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
+          covariates <- retry_scaled_design(covariates, D_vec, dp2$est_method, intercept_only,
+            if (!is.null(dp2$weightsname)) i.weights)
+          if (is.null(covariates)) {
+            warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned", gt_label, "; consider centering/rescaling covariates or removing collinear terms"))
+            return(list(att = NA, if_i = if (do_inf) seq_len(n_inf) else NULL,
+                        if_x = if (do_inf) rep(NA_real_, n_inf) else NULL))
+          }
         }
       }
     }

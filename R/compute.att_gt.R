@@ -558,8 +558,12 @@ compute.att_gt <- function(dp) {
               }
               if (est_method %in% c("dr", "reg")) {
                 if (rcond_check_fail(covariates_rc, G_rc, intercept_only, if (is.null(weightsname)) NULL else w_rc)) {
-                  warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                  stop("singular")
+                  covariates_rc <- retry_scaled_design(covariates_rc, G_rc, est_method, intercept_only,
+                    if (!is.null(weightsname)) w_rc)
+                  if (is.null(covariates_rc)) {
+                    warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+                    stop("singular")
+                  }
                 }
               }
             }
@@ -614,8 +618,12 @@ compute.att_gt <- function(dp) {
                 stop("overlap")
               }
               if (guard$rcond_fail) {
-                warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                stop("singular")
+                covariates <- retry_scaled_design(covariates, G, est_method, intercept_only,
+                  if (!is.null(weightsname)) w)
+                if (is.null(covariates)) {
+                  warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+                  stop("singular")
+                }
               }
             }
 
@@ -894,8 +902,12 @@ compute.att_gt <- function(dp) {
             # check if can run regression using control units
             if (est_method %in% c("dr", "reg")) {
               if (rcond_check_fail(covariates, G, intercept_only, if (is.null(weightsname)) NULL else w)) {
-                warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
-                stop("singular")
+                covariates <- retry_scaled_design(covariates, G, est_method, intercept_only,
+                  if (!is.null(weightsname)) w)
+                if (is.null(covariates)) {
+                  warning(paste0("Covariate matrix for control units is singular or numerically ill-conditioned for group ", glist[g], " in time period ", tlist[t + tfac], "; consider centering/rescaling covariates or removing collinear terms"))
+                  stop("singular")
+                }
               }
             }
           }

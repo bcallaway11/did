@@ -54,6 +54,32 @@ trimmer <- function(g, tname, idname, gname, xformla, data, control_group="notye
   }
 }
 
+# Called only after the original control Gram matrix fails the rank check.
+# Retry in different column units, using the same design for both guards and
+# the 2x2 estimator. A positive column divisor preserves the linear predictor.
+retry_scaled_design <- function(x, D, est_method, intercept_only, i.weights = NULL) {
+  if (intercept_only) return(NULL)
+  weight_factor <- 1
+  if (!is.null(i.weights)) {
+    # A low-weight outlier need not dominate the weighted Gram matrix.
+    weight_factor <- sqrt(i.weights / mean(i.weights))
+    if (!any(weight_factor > 0, na.rm = TRUE)) return(NULL)
+    x[weight_factor == 0, ] <- 0
+  }
+  # Regression-only fits its slopes on controls and predicts for treated units.
+  if (est_method == "reg") weight_factor <- weight_factor * (D == 0)
+  largest <- max(weight_factor)
+  if (!is.finite(largest) || largest == 0) return(NULL)
+  weight_factor <- weight_factor / largest
+  for (j in seq_len(ncol(x))) {
+    divisor <- max(abs(x[, j]) * weight_factor)
+    if (is.finite(divisor) && divisor > 0 && divisor != 1) x[, j] <- x[, j] / divisor
+  }
+  if (rcond_check_fail(x, D, FALSE, i.weights)) return(NULL)
+  if (est_method == "dr" && overlap_check_fail(x, D, FALSE, i.weights)) return(NULL)
+  x
+}
+
 #' @title overlap_logit_fit
 #' @description Fit the per-(g,t) overlap-check propensity logit via fastglm's
 #'  low-level entry point (`fastglmPure`), skipping the `fastglm()` wrapper's
