@@ -21,7 +21,7 @@ A data frame with one row per ATT(g,t) estimate and columns:
 \item{std.error}{standard error}
 \item{statistic}{t-statistic (\code{estimate / std.error})}
 \item{p.value}{two-sided pointwise p-value
-(\code{2 * (1 - pnorm(abs(statistic)))}).
+(\code{2 * pnorm(-abs(statistic))}).
 Marginal per-estimate; does \strong{not} account for multiple testing
 across ATT(g,t) cells.}
 \item{conf.low, conf.high}{simultaneous confidence band limits, using the

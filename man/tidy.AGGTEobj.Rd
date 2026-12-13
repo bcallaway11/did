@@ -21,7 +21,7 @@ A data frame whose columns depend on \code{type}:
 \item{std.error}{standard error}
 \item{statistic}{t-statistic (\code{estimate / std.error})}
 \item{p.value}{two-sided pointwise p-value
-(\code{2 * (1 - pnorm(abs(statistic)))}).
+(\code{2 * pnorm(-abs(statistic))}).
 Marginal per-estimate; does \strong{not} account for multiple testing
 across event times or groups.}
 \item{conf.low, conf.high}{simultaneous confidence band limits.  When

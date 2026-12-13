@@ -50,7 +50,7 @@ nobs.AGGTEobj <- function(object, ...) {
 #'   \item{std.error}{standard error}
 #'   \item{statistic}{t-statistic (\code{estimate / std.error})}
 #'   \item{p.value}{two-sided pointwise p-value
-#'     (\code{2 * (1 - pnorm(abs(statistic)))}).
+#'     (\code{2 * pnorm(-abs(statistic))}).
 #'     Marginal per-estimate; does \strong{not} account for multiple testing
 #'     across ATT(g,t) cells.}
 #'   \item{conf.low, conf.high}{simultaneous confidence band limits, using the
@@ -69,7 +69,7 @@ tidy.MP <- function(x, ...) {
     estimate  = x$att,
     std.error = x$se,
     statistic = x$att / x$se,
-    p.value   = 2 * (1 - stats::pnorm(abs(x$att / x$se))),
+    p.value   = 2 * stats::pnorm(-abs(x$att / x$se)),
     conf.low  = x$att - x$c * x$se,
     conf.high = x$att + x$c * x$se,
     point.conf.low  = x$att - stats::qnorm(1 - x$alp/2) * x$se,
@@ -122,7 +122,7 @@ glance.MP <- function(x, ...) {
 #'   \item{std.error}{standard error}
 #'   \item{statistic}{t-statistic (\code{estimate / std.error})}
 #'   \item{p.value}{two-sided pointwise p-value
-#'     (\code{2 * (1 - pnorm(abs(statistic)))}).
+#'     (\code{2 * pnorm(-abs(statistic))}).
 #'     Marginal per-estimate; does \strong{not} account for multiple testing
 #'     across event times or groups.}
 #'   \item{conf.low, conf.high}{simultaneous confidence band limits.  When
@@ -152,7 +152,7 @@ tidy.AGGTEobj<- function(x, ...) {
       estimate  = x$att.egt,
       std.error = x$se.egt,
       statistic = x$att.egt / x$se.egt,
-      p.value   = 2 * (1 - stats::pnorm(abs(x$att.egt / x$se.egt))),
+      p.value   = 2 * stats::pnorm(-abs(x$att.egt / x$se.egt)),
       conf.low  = x$att.egt - x$crit.val.egt * x$se.egt,
       conf.high = x$att.egt + x$crit.val.egt * x$se.egt,
       point.conf.low  = x$att.egt - stats::qnorm(1 - x$DIDparams$alp/2) * x$se.egt,
@@ -166,7 +166,7 @@ tidy.AGGTEobj<- function(x, ...) {
       estimate  = c(x$overall.att, x$att.egt),
       std.error = c(x$overall.se, x$se.egt),
       statistic = c(x$overall.att, x$att.egt) / c(x$overall.se, x$se.egt),
-      p.value   = 2 * (1 - stats::pnorm(abs(c(x$overall.att, x$att.egt) / c(x$overall.se, x$se.egt)))),
+      p.value   = 2 * stats::pnorm(-abs(c(x$overall.att, x$att.egt) / c(x$overall.se, x$se.egt))),
       conf.low  = c(x$overall.att - stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se, x$att.egt - x$crit.val.egt * x$se.egt),
       conf.high = c(x$overall.att + stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se, x$att.egt + x$crit.val.egt * x$se.egt),
       point.conf.low  = c(x$overall.att - stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se, x$att.egt - stats::qnorm(1 - x$DIDparams$alp/2) * x$se.egt),
@@ -181,7 +181,7 @@ tidy.AGGTEobj<- function(x, ...) {
       estimate  = x$att.egt,
       std.error = x$se.egt,
       statistic = x$att.egt / x$se.egt,
-      p.value   = 2 * (1 - stats::pnorm(abs(x$att.egt / x$se.egt))),
+      p.value   = 2 * stats::pnorm(-abs(x$att.egt / x$se.egt)),
       conf.low  = x$att.egt - x$crit.val.egt * x$se.egt,
       conf.high = x$att.egt + x$crit.val.egt * x$se.egt,
       point.conf.low  = x$att.egt - stats::qnorm(1 - x$DIDparams$alp/2) * x$se.egt,
@@ -195,7 +195,7 @@ tidy.AGGTEobj<- function(x, ...) {
       estimate  = x$overall.att,
       std.error = x$overall.se,
       statistic = x$overall.att / x$overall.se,
-      p.value   = 2 * (1 - stats::pnorm(abs(x$overall.att / x$overall.se))),
+      p.value   = 2 * stats::pnorm(-abs(x$overall.att / x$overall.se)),
       conf.low  = x$overall.att - stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se,
       conf.high = x$overall.att + stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se,
       point.conf.low  = x$overall.att - stats::qnorm(1 - x$DIDparams$alp/2) * x$overall.se,
