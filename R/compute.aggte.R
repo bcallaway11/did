@@ -233,13 +233,22 @@ compute.aggte <- function(MP,
     }
   } else {
     if (isTRUE(dp$faster_mode)) data <- faster_mode_long_data()
-    # Aggregate to one row per unit. aggregate() returns rows sorted by idname, but the influence
-    # function (inffunc1) is in the data's *first-appearance* unit order -- which differs from sorted for
-    # unbalanced panels under faster_mode. Restore that order so the estimated-weight influence term (wif)
-    # is added to the matching units in get_agg_inf_func(); otherwise wif lands on the wrong units and the
-    # aggregated standard error is wrong (the point estimate is unaffected because wif is mean-zero).
-    dta_agg <- base::suppressWarnings(stats::aggregate(data, list((data[, idname])), mean))
-    dta <- dta_agg[match(unique(data[, idname]), dta_agg[, 1L]), -1L, drop = FALSE]
+    # One row per unit, in the data's *first-appearance* unit order. That is the row order of the
+    # influence function (inffunc1), and it differs from id-sorted order for unbalanced panels under
+    # faster_mode, so the estimated-weight influence term (wif) must follow it to be added to the matching
+    # units in get_agg_inf_func(). Only the group (constant within unit) and the sampling weight (averaged
+    # over the unit's observations) are read from dta below. For repeated cross sections every row is its
+    # own unit and there is nothing to average.
+    ids <- data[[idname]]
+    if (anyDuplicated(ids)) {
+      unit_ids <- unique(ids)
+      unit <- match(ids, unit_ids)
+      dta <- data[!duplicated(unit), , drop = FALSE]
+      # divide before summing: the sum of large integer weights would overflow
+      dta$.w <- as.numeric(rowsum(data$.w / tabulate(unit)[unit], unit, reorder = FALSE))
+    } else {
+      dta <- data
+    }
   }
 
   #-----------------------------------------------------------------------------
