@@ -1,5 +1,10 @@
 # did (development version)
 
+  * `aggte()` is much faster for repeated cross sections and unbalanced panels. It
+    built its one-row-per-unit data by averaging every column with a separate
+    `mean()` call per unit; it now reads only the group and the average sampling
+    weight. Estimates and standard errors are unchanged up to floating-point
+    precision.
   * Avoid overflow and underflow in the estimated aggregation-weight contribution
     to influence functions. This corrects aggregate standard errors at extreme
     common sampling-weight scales without changing ordinary-scale arithmetic.
